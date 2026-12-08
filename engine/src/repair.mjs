@@ -8,14 +8,7 @@ import { dequantize, unpartition } from '@gltf-transform/functions';
 import validator from 'gltf-validator';
 import { compareDocuments } from './compare.mjs';
 import { fail, formatInt, makeTracker } from './events.mjs';
-import {
-  compressionExtensions,
-  jsonTriangleCount,
-  readGlbRaw,
-  structuralCheck,
-  uniqueOutputPath,
-  writeVerified,
-} from './glb.mjs';
+import { compressionExtensions, jsonTriangleCount, readGlbRaw, structuralCheck, writeVerified } from './glb.mjs';
 import { createPlainIO } from './io.mjs';
 import { makePreview } from './preview.mjs';
 
@@ -32,11 +25,10 @@ export const REPAIR_STEPS = [
   ['preview', 'Preview', 0.14],
 ];
 
-/** `model_meshopt.glb` → `model.glb`; anything else → `model_fixed.glb` (never overwrites). */
-export function repairedPathFor(input) {
+/** Output base name: `model_meshopt.glb` → `model`; anything else → `model_fixed`. */
+export function repairedBaseFor(input) {
   const stem = path.basename(input, path.extname(input));
-  const base = /_meshopt$/i.test(stem) ? stem.replace(/_meshopt$/i, '') : `${stem}_fixed`;
-  return uniqueOutputPath(path.dirname(input), base);
+  return /_meshopt$/i.test(stem) ? stem.replace(/_meshopt$/i, '') : `${stem}_fixed`;
 }
 
 export async function repairFile(input, { io, reporter, previewDir }) {
@@ -133,8 +125,9 @@ export async function repairFile(input, { io, reporter, previewDir }) {
   );
 
   await T.step('disk');
-  const out = repairedPathFor(input);
-  writeVerified(out, outBytes, (tmp) => reporter.emit({ t: 'tmp', file: input, path: tmp }));
+  const out = writeVerified(path.dirname(input), repairedBaseFor(input), outBytes, (tmp) =>
+    reporter.emit({ t: 'tmp', file: input, path: tmp }),
+  );
   pass('disk', 'Written to disk and read back: identical SHA-256 checksum');
 
   let preview = null;

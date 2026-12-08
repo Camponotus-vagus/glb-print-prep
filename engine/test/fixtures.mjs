@@ -86,9 +86,10 @@ function vertexNormals(pos, idx) {
 
 /**
  * Wraps a mesh into a glTF Document (one node, one primitive with POSITION + NORMAL).
- * `rgba` adds a float VEC4 COLOR_0; `skinned` adds JOINTS_0 / WEIGHTS_0 and a one-joint skin.
+ * `rgba` adds a float VEC4 COLOR_0; `skinned` adds JOINTS_0 / WEIGHTS_0 and a one-joint skin;
+ * `morph` adds a POSITION morph target; `animated` adds a rotation animation (and a weights one with `morph`).
  */
-export function toDocument({ pos, idx }, { rgba = false, skinned = false } = {}) {
+export function toDocument({ pos, idx }, { rgba = false, skinned = false, morph = false, animated = false } = {}) {
   const doc = new Document().setLogger(new Logger(Logger.Verbosity.SILENT));
   const buffer = doc.createBuffer();
   const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array(pos)).setBuffer(buffer);
@@ -120,6 +121,42 @@ export function toDocument({ pos, idx }, { rgba = false, skinned = false } = {})
     const ibm = doc.createAccessor().setType('MAT4').setArray(identity).setBuffer(buffer);
     node.setSkin(doc.createSkin('skin').addJoint(joint).setInverseBindMatrices(ibm));
     scene.addChild(joint);
+  }
+  if (morph) {
+    const delta = new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 0.1 * pos[i] : 0));
+    const target = doc
+      .createPrimitiveTarget('stretch')
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(delta).setBuffer(buffer));
+    prim.addTarget(target);
+    mesh.setWeights([0.25]);
+  }
+  if (animated) {
+    const times = doc
+      .createAccessor()
+      .setType('SCALAR')
+      .setArray(new Float32Array([0, 0.5, 1]))
+      .setBuffer(buffer);
+    const s = Math.SQRT1_2;
+    const quats = new Float32Array([0, 0, 0, 1, 0, s, 0, s, 0, 1, 0, 0]);
+    const rotation = doc.createAnimationSampler().setInput(times).setInterpolation('LINEAR');
+    rotation.setOutput(doc.createAccessor().setType('VEC4').setArray(quats).setBuffer(buffer));
+    const animation = doc.createAnimation('spin').addSampler(rotation);
+    animation.addChannel(
+      doc.createAnimationChannel().setTargetNode(node).setTargetPath('rotation').setSampler(rotation),
+    );
+    if (morph) {
+      const weights = doc.createAnimationSampler().setInput(times).setInterpolation('LINEAR');
+      weights.setOutput(
+        doc
+          .createAccessor()
+          .setType('SCALAR')
+          .setArray(new Float32Array([0, 1, 0]))
+          .setBuffer(buffer),
+      );
+      animation
+        .addSampler(weights)
+        .addChannel(doc.createAnimationChannel().setTargetNode(node).setTargetPath('weights').setSampler(weights));
+    }
   }
   return doc;
 }

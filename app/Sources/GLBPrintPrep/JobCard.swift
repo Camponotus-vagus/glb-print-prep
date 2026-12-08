@@ -65,7 +65,9 @@ struct JobCard: View {
                 }
                 if job.outSuperseded {
                     Label(
-                        "Repaired file replaced by the optimized version (in the Trash)",
+                        job.state == .skipped
+                            ? "Original replaced by the optimized version (in the Trash)"
+                            : "Repaired file replaced by the optimized version (in the Trash)",
                         systemImage: "arrow.triangle.2.circlepath"
                     )
                     .font(.callout).foregroundStyle(.secondary)
@@ -196,7 +198,11 @@ struct JobCard: View {
     // MARK: Thumbnail
 
     @ViewBuilder private var thumbnail: some View {
-        if job.state == .ok, let url = job.previewURL ?? job.outURL {
+        if job.state == .ok, job.outSuperseded, let url = job.previewURL ?? job.outURL {
+            // The file is in the Trash: no viewer to open.
+            ModelThumbnail(url: url)
+                .accessibilityLabel("Preview of \(title)")
+        } else if job.state == .ok, let url = job.previewURL ?? job.outURL {
             ModelThumbnail(url: url)
                 .contentShape(.rect)
                 .onTapGesture { openViewer() }

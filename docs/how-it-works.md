@@ -20,10 +20,15 @@ GLB Print Prep has two parts:
    - re-read with a plain glTF reader that has no decoders registered;
    - the official Khronos glTF Validator reports 0 errors;
    - content equivalence with the decoded original: counts of nodes/meshes/materials/textures/animations/
-     skins, node world matrices, every vertex attribute element by element (tolerance 1e-5, indices
-     exact), material assignment, and texture bytes (SHA-256).
-5. **Write atomically**: `name.glb.partial` → read back → SHA-256 match → rename. Output names never
-   overwrite existing files (`model.glb`, `model_2.glb`, …).
+     skins, node world matrices, every vertex attribute and morph target element by element (tolerance
+     1e-5, indices exact), material assignment and parameters (colour, metallic, roughness, emissive,
+     alpha mode and cutoff, double sided), skin joints and inverse bind matrices, animation channels and
+     sampler keyframes, and texture bytes (SHA-256).
+5. **Write atomically**: the name is reserved by creating `name.glb.partial` exclusively (parallel jobs
+   can't pick the same name) → write → fsync → read back → SHA-256 match → hard link to `name.glb`
+   (rename on filesystems without hard links), which fails instead of overwriting → remove the
+   `.partial`. Output names never overwrite existing files (`model.glb`, `model_2.glb`, …). macOS fsync
+   does not flush the drive's own write cache, so a power cut right after a write can still lose data.
 
 The app then runs its own **independent check** (GLB magic, version, declared length = file size, no
 compression extension) and only then moves the original to the Trash (restorable from the card).
