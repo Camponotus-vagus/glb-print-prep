@@ -531,22 +531,34 @@ final class Store {
         pump()
     }
 
+    private static func isSameFile(_ a: String, _ b: String) -> Bool {
+        let fm = FileManager.default
+        guard let x = try? fm.attributesOfItem(atPath: a), let y = try? fm.attributesOfItem(atPath: b) else {
+            return false
+        }
+        return (x[.systemFileNumber] as? Int) == (y[.systemFileNumber] as? Int)
+            && (x[.systemNumber] as? Int) == (y[.systemNumber] as? Int)
+    }
+
     /// After the engine was stopped by a signal: deletes its temporary file or, if the engine had already
-    /// renamed it into place, moves that output to the Trash. The engine only picks names where neither
-    /// `X.glb` nor `X.glb.partial` existed, so an `X.glb` without its `.partial` is this job's output.
-    /// Returns true if an output was moved to the Trash.
+    /// moved it into place, moves that output to the Trash. The engine reserves names where neither
+    /// `X.glb` nor `X.glb.partial` existed, so an `X.glb` without its `.partial` is this job's output, and
+    /// so is an `X.glb` that is the same file as its `.partial` (stopped between the hard link and the
+    /// removal of the `.partial`). Returns true if an output was moved to the Trash.
     private func discardOutput(of job: FileJob) -> Bool {
         guard let tmp = job.tmpPath else { return false }
         let fm = FileManager.default
-        if fm.fileExists(atPath: tmp) {
-            try? fm.removeItem(atPath: tmp)
-            return false
-        }
-        guard tmp.hasSuffix(".partial"), !jobs.contains(where: { $0 !== job && $0.tmpPath == tmp }) else {
-            return false
-        }
         let out = URL(fileURLWithPath: String(tmp.dropLast(".partial".count)))
-        guard fm.fileExists(atPath: out.path) else { return false }
+        if fm.fileExists(atPath: tmp) {
+            let linked = tmp.hasSuffix(".partial") && Self.isSameFile(tmp, out.path)
+            try? fm.removeItem(atPath: tmp)
+            guard linked else { return false }
+        } else {
+            guard tmp.hasSuffix(".partial"), !jobs.contains(where: { $0 !== job && $0.tmpPath == tmp }) else {
+                return false
+            }
+            guard fm.fileExists(atPath: out.path) else { return false }
+        }
         do {
             try fm.trashItem(at: out, resultingItemURL: nil)
             appendLog("\(job.name): stopped after writing \(out.lastPathComponent); moved it to the Trash")
