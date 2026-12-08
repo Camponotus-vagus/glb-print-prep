@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-08
+
+### Fixed
+- Opening the Log no longer jumps at the end of the animation: the file list now narrows smoothly instead
+  of sliding off the left edge and being re-laid out on the last frame.
+- Repair of rigged (skinned) models: joint indices stay integers, as glTF requires. Before, every skinned
+  model failed the Khronos validator with "unexpected error: undefined".
+- Optimization of models with RGBA vertex colours, and of vertex colours that simplification pushed
+  slightly outside the 0 to 1 range; both failed the Khronos validator.
+- With "Move originals to the Trash" off, "Keep only optimized versions" no longer moves an original that
+  needed no repair to the Trash.
+
+### Changed
+- When the validator rejects an optimized file, the message lists the first errors.
+
 ## [1.0.0] - 2026-09-27
 
 First public release.
@@ -24,5 +39,6 @@ First public release.
 - Tests (engine: `node:test`; app core: Swift Testing), Biome, SwiftLint, swift-format and CI on
   macOS, Linux and Windows.
 
-[Unreleased]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Camponotus-vagus/glb-print-prep/releases/tag/v1.0.0
