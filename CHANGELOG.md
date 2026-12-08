@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-09
+
+### Fixed
+- Two jobs writing to the same output name at the same time (for example `model.glb` and `model_meshopt.glb`
+  optimized together) could overwrite each other. Output names are now reserved before writing, and an
+  existing file is never overwritten.
+- Quitting while files are being processed no longer leaves `.partial` files next to your models.
+- If the engine cannot start, queued files now fail with the reason instead of waiting forever.
+- The thumbnail of a file that was replaced by its optimized version no longer opens a file that is in the
+  Trash, and a file that needed no repair says "Original replaced by the optimized version".
+- Adding a very large folder no longer freezes the window while it is scanned.
+
+### Changed
+- The "Identical to the original" test also compares morph targets, skins, animations and material
+  parameters before the original is moved to the Trash.
+- Outputs are flushed to disk (fsync) before they are moved into place.
+
 ## [1.0.2] - 2026-12-08
 
 ### Fixed
@@ -48,7 +65,8 @@ First public release.
 - Tests (engine: `node:test`; app core: Swift Testing), Biome, SwiftLint, swift-format and CI on
   macOS, Linux and Windows.
 
-[Unreleased]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Camponotus-vagus/glb-print-prep/releases/tag/v1.0.0
