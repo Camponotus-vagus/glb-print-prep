@@ -217,9 +217,25 @@ final class Store {
 
     // MARK: actions
 
+    /// Expands folders off the main actor, then queues the files. Each call waits for the previous one,
+    /// so files are queued in the order they were added.
     func add(_ urls: [URL]) {
+        let previous = pendingAdd
+        pendingAdd = Task {
+            await previous?.value
+            let (files, messages) = await Self.expandFolders(urls)
+            for message in messages { appendLog(message) }
+            enqueue(files)
+        }
+    }
+
+    @ObservationIgnored private var pendingAdd: Task<Void, Never>?
+    /// Set when the app is quitting: no new engine is started.
+    @ObservationIgnored private var isQuitting = false
+
+    private func enqueue(_ files: [URL]) {
         var added = 0
-        for url in expandFolders(urls) {
+        for url in files {
             let u = url.standardizedFileURL
             guard u.pathExtension.lowercased() == "glb" else {
                 appendLog("Ignored (not a .glb): \(u.lastPathComponent)")
@@ -248,8 +264,14 @@ final class Store {
 
     /// Replaces folders with every .glb they contain (subfolders included),
     /// skipping hidden files, packages and temporary `.partial` files.
-    private func expandFolders(_ urls: [URL]) -> [URL] {
+    @concurrent
+    nonisolated private static func expandFolders(_ urls: [URL]) async -> (files: [URL], log: [String]) {
+        expandFoldersSync(urls)
+    }
+
+    nonisolated private static func expandFoldersSync(_ urls: [URL]) -> (files: [URL], log: [String]) {
         var out: [URL] = []
+        var log: [String] = []
         let fm = FileManager.default
         for url in urls {
             var isDir: ObjCBool = false
@@ -268,10 +290,10 @@ final class Store {
                 if (try? file.resourceValues(forKeys: Set(keys)).isRegularFile) == true { found.append(file) }
             }
             found.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-            appendLog("Folder \(url.lastPathComponent): found \(found.count) .glb file\(found.count == 1 ? "" : "s")")
+            log.append("Folder \(url.lastPathComponent): found \(found.count) .glb file\(found.count == 1 ? "" : "s")")
             out += found
         }
-        return out
+        return (out, log)
     }
 
     /// Queues print optimization of the file produced by `job` (never modifies or deletes anything).
@@ -333,6 +355,43 @@ final class Store {
         }
     }
 
+    /// Quitting with jobs running: stops every engine so `run(_:)` can clean up after each one.
+    /// Returns false if nothing was running.
+    func stopAllForQuit() -> Bool {
+        isQuitting = true
+        cancelAll()
+        return !runningJobs.isEmpty
+    }
+
+    func waitForRunningJobs(timeout: Duration) async {
+        let deadline = ContinuousClock.now + timeout
+        while !runningJobs.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Last resort at termination, for engines still alive: the app exits before `run(_:)` could clean
+    /// up, so stop them, wait for each to exit (bounded) and discard their output synchronously. Only
+    /// after the process is gone, or a dying engine might recreate the file.
+    func terminateRunningJobsNow() {
+        isQuitting = true
+        cancelAll()
+        let running = runningJobs.filter { $0.process != nil }
+        let deadline = Date.now.addingTimeInterval(2)
+        for job in running {
+            guard let process = job.process else { continue }
+            while process.isRunning, Date.now < deadline { usleep(10_000) }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                let killDeadline = Date.now.addingTimeInterval(0.5)
+                while process.isRunning, Date.now < killDeadline { usleep(10_000) }
+            }
+            guard !process.isRunning else { continue }
+            _ = discardOutput(of: job)
+            markCancelled(job)
+        }
+    }
+
     private func markCancelled(_ job: FileJob) {
         job.state = .cancelled
         job.stepLabel = "Cancelled"
@@ -367,7 +426,12 @@ final class Store {
     // MARK: scheduler
 
     private func pump() {
-        guard setupError == nil else { return }
+        guard !isQuitting else { return }
+        if let setupError {
+            // Nothing can run until the setup is fixed: don't leave jobs "Queued" forever.
+            for job in jobs where job.state == .queued { fail(job, setupError) }
+            return
+        }
         while runningJobs.count < maxParallel, let next = jobs.first(where: { $0.state == .queued }) {
             if batchStart == nil { batchStart = .now }
             next.state = .running
@@ -383,10 +447,12 @@ final class Store {
             setupError =
                 "Node.js was not found. The app normally bundles it; otherwise install it with: brew install node"
             fail(job, "Node.js not found")
+            pump()
             return
         }
         guard let engine = engineURL else {
             fail(job, "The engine is missing from the app bundle")
+            pump()
             return
         }
 
@@ -412,6 +478,7 @@ final class Store {
             try process.run()
         } catch {
             fail(job, "Could not start Node: \(error.localizedDescription)")
+            pump()
             return
         }
         job.process = process

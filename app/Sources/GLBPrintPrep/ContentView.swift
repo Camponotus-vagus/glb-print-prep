@@ -215,13 +215,22 @@ private struct InspectorResizesContent: NSViewRepresentable {
             configure()
         }
 
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
         func configure() {
             var view = superview
-            while let current = view, !(current is NSSplitView) { view = current.superview }
-            guard let controller = (view as? NSSplitView)?.delegate as? NSSplitViewController else { return }
-            for item in controller.splitViewItems where item.behavior == .inspector {
-                item.collapseBehavior = .useConstraints
+            while let current = view {
+                if let controller = (current as? NSSplitView)?.delegate as? NSSplitViewController {
+                    let inspectors = controller.splitViewItems.filter { $0.behavior == .inspector }
+                    if !inspectors.isEmpty {
+                        for item in inspectors { item.collapseBehavior = .useConstraints }
+                        return
+                    }
+                }
+                view = current.superview
             }
+            if window != nil { assertionFailure("InspectorResizesContent: no split view with an inspector found") }
         }
     }
 

@@ -81,8 +81,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// Running engines are stopped and their partial output removed before quitting, or `.partial` files
+    /// would be left next to the user's models.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let store = Store.shared
+            guard store.stopAllForQuit() else { return .terminateNow }
+            Task {
+                await store.waitForRunningJobs(timeout: .seconds(5))
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { Store.shared.cancelAll() }
+        MainActor.assumeIsolated { Store.shared.terminateRunningJobsNow() }
     }
 }
 
