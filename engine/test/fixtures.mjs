@@ -84,8 +84,11 @@ function vertexNormals(pos, idx) {
   return n;
 }
 
-/** Wraps a mesh into a glTF Document (one node, one primitive with POSITION + NORMAL). */
-export function toDocument({ pos, idx }) {
+/**
+ * Wraps a mesh into a glTF Document (one node, one primitive with POSITION + NORMAL).
+ * `rgba` adds a float VEC4 COLOR_0; `skinned` adds JOINTS_0 / WEIGHTS_0 and a one-joint skin.
+ */
+export function toDocument({ pos, idx }, { rgba = false, skinned = false } = {}) {
   const doc = new Document().setLogger(new Logger(Logger.Verbosity.SILENT));
   const buffer = doc.createBuffer();
   const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array(pos)).setBuffer(buffer);
@@ -98,8 +101,26 @@ export function toDocument({ pos, idx }) {
     .setAttribute('NORMAL', normal)
     .setIndices(indices)
     .setMaterial(material);
+  const nv = pos.length / 3;
+  if (rgba) {
+    const color = new Float32Array(nv * 4).map((_, i) => (i % 4 === 3 ? 0.5 : (i % 7) / 7));
+    prim.setAttribute('COLOR_0', doc.createAccessor().setType('VEC4').setArray(color).setBuffer(buffer));
+  }
   const mesh = doc.createMesh('model').addPrimitive(prim);
-  doc.createScene().addChild(doc.createNode('model').setMesh(mesh));
+  const node = doc.createNode('model').setMesh(mesh);
+  const scene = doc.createScene().addChild(node);
+  if (skinned) {
+    const joints = new Uint8Array(nv * 4);
+    const weights = new Float32Array(nv * 4).map((_, i) => (i % 4 === 0 ? 1 : 0));
+    prim
+      .setAttribute('JOINTS_0', doc.createAccessor().setType('VEC4').setArray(joints).setBuffer(buffer))
+      .setAttribute('WEIGHTS_0', doc.createAccessor().setType('VEC4').setArray(weights).setBuffer(buffer));
+    const joint = doc.createNode('root');
+    const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const ibm = doc.createAccessor().setType('MAT4').setArray(identity).setBuffer(buffer);
+    node.setSkin(doc.createSkin('skin').addJoint(joint).setInverseBindMatrices(ibm));
+    scene.addChild(joint);
+  }
   return doc;
 }
 
@@ -110,18 +131,18 @@ export const miniature = () =>
     sphere({ radius: 0.6, center: [0, 0.75, 0], rings: 96, segments: 192 }),
   );
 
-export async function writePlain(file, mesh) {
-  fs.writeFileSync(file, await new NodeIO().writeBinary(toDocument(mesh)));
+export async function writePlain(file, mesh, options) {
+  fs.writeFileSync(file, await new NodeIO().writeBinary(toDocument(mesh, options)));
   return file;
 }
 
 /** Same model, compressed with EXT_meshopt_compression + KHR_mesh_quantization (like AI generators). */
-export async function writeMeshopt(file, mesh) {
+export async function writeMeshopt(file, mesh, options) {
   await MeshoptEncoder.ready;
   const io = new NodeIO()
     .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization])
     .registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
-  const doc = toDocument(mesh);
+  const doc = toDocument(mesh, options);
   await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
   fs.writeFileSync(file, await io.writeBinary(doc));
   return file;

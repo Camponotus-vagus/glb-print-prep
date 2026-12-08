@@ -114,7 +114,14 @@ async function validate(bytes) {
   const post = structuralCheck(bytes);
   if (post.problems.length) fail(`structural test failed: ${post.problems.join('; ')}`);
   const report = await validator.validateBytes(bytes, { maxIssues: 50, format: 'glb' });
-  if (report.issues.numErrors > 0) fail(`Khronos validator: ${report.issues.numErrors} errors`);
+  if (report.issues.numErrors > 0) {
+    const examples = report.issues.messages
+      .filter((m) => m.severity === 0)
+      .slice(0, 3)
+      .map((m) => `${m.pointer ?? ''} ${m.message}`.trim())
+      .join(' | ');
+    fail(`Khronos validator: ${report.issues.numErrors} errors, e.g. ${examples}`);
+  }
   return report.issues.numWarnings;
 }
 

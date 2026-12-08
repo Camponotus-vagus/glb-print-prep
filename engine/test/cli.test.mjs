@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { NodeIO } from '@gltf-transform/core';
 import { parseCli } from '../src/cli.mjs';
 import { miniature, tempDir, writeMeshopt, writePlain } from './fixtures.mjs';
 
@@ -99,6 +100,30 @@ test('reduce to a target triangle count', () => {
   assert.equal(res.status, 'OK', res.detail);
   assert.equal(path.basename(res.out), 'mini_reduced-10k.glb');
   assert.ok(res.stats.tris <= 10_500, `tris ${res.stats.tris}`);
+});
+
+test('repair keeps skinned models valid: JOINTS_0 stays integer', async () => {
+  const skinned = await writeMeshopt(path.join(dir, 'skin_meshopt.glb'), miniature(), { skinned: true });
+  const r = run(['--json', skinned]);
+  assert.equal(r.code, 0, r.stderr);
+  const [res] = resultOf(r.events);
+  assert.equal(res.status, 'OK', res.detail);
+  const doc = await new NodeIO().read(res.out);
+  const joints = doc.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('JOINTS_0');
+  assert.ok(!(joints.getArray() instanceof Float32Array), 'JOINTS_0 must not be float');
+});
+
+test('optimize handles RGBA vertex colours (COLOR_0 VEC4)', async () => {
+  fs.mkdirSync(path.join(dir, 'rgba'));
+  const rgba = await writePlain(path.join(dir, 'rgba', 'mini.glb'), miniature(), { rgba: true });
+  const r = run(['--json', '--target', '10000', rgba]);
+  assert.equal(r.code, 0, r.stderr);
+  const [res] = resultOf(r.events);
+  assert.equal(res.status, 'OK', res.detail);
+  const doc = await new NodeIO().read(res.out);
+  const prim = doc.getRoot().listMeshes()[0].listPrimitives()[0];
+  assert.equal(prim.getAttribute('COLOR_0').getElementSize(), 4);
+  assert.equal(prim.getAttribute('COLOR_0').getCount(), prim.getAttribute('POSITION').getCount());
 });
 
 test('invalid files fail with exit code 1 without stopping the batch', () => {
