@@ -59,6 +59,8 @@ final class FileJob: Identifiable {
     fileprivate var lastCPUTime: UInt64 = 0
     fileprivate var lastSampleAt: Date?
     fileprivate var tmpPath: String?
+    /// Set when the user cancels: a signal without it means the engine crashed (e.g. out of memory).
+    fileprivate var cancelRequested = false
     fileprivate var process: Process?
 
     init(url: URL, kind: JobKind = .repair) {
@@ -316,6 +318,7 @@ final class Store {
         case .queued:
             markCancelled(job)
         case .running:
+            job.cancelRequested = true
             job.process?.terminate()  // SIGTERM: the engine has not touched the original yet
         default: break
         }
@@ -324,7 +327,10 @@ final class Store {
 
     func cancelAll() {
         for job in jobs where job.state == .queued { markCancelled(job) }
-        for job in jobs where job.state == .running { job.process?.terminate() }
+        for job in jobs where job.state == .running {
+            job.cancelRequested = true
+            job.process?.terminate()
+        }
     }
 
     private func markCancelled(_ job: FileJob) {
@@ -435,17 +441,54 @@ final class Store {
         job.pid = nil
 
         if process.terminationReason == .uncaughtSignal {
-            if let tmp = job.tmpPath { try? FileManager.default.removeItem(atPath: tmp) }
-            job.state = .cancelled
-            job.stepLabel = job.kind.isOptimize ? "Cancelled, no file written" : "Cancelled, original untouched"
-            job.finishedAt = .now
-            appendLog("■ \(job.name): cancelled")
+            let trashedOutput = discardOutput(of: job)
+            if job.cancelRequested {
+                job.state = .cancelled
+                job.stepLabel =
+                    job.kind.isOptimize
+                    ? (trashedOutput ? "Cancelled, output moved to the Trash" : "Cancelled, no file written")
+                    : "Cancelled, original untouched"
+                job.finishedAt = .now
+                appendLog("■ \(job.name): cancelled")
+            } else {
+                // SIGABRT is V8 running out of heap, SIGKILL usually macOS reclaiming memory
+                let memory = status == SIGABRT || status == SIGKILL ? ", possibly out of memory" : ""
+                let output = trashedOutput ? " Its output was moved to the Trash." : ""
+                fail(job, "The engine stopped unexpectedly (signal \(status)\(memory)). Original kept.\(output)")
+            }
         } else if let result {
             finish(job, with: result)
         } else {
             fail(job, "The engine exited without a result (code \(status))")
         }
         pump()
+    }
+
+    /// After the engine was stopped by a signal: deletes its temporary file or, if the engine had already
+    /// renamed it into place, moves that output to the Trash. The engine only picks names where neither
+    /// `X.glb` nor `X.glb.partial` existed, so an `X.glb` without its `.partial` is this job's output.
+    /// Returns true if an output was moved to the Trash.
+    private func discardOutput(of job: FileJob) -> Bool {
+        guard let tmp = job.tmpPath else { return false }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: tmp) {
+            try? fm.removeItem(atPath: tmp)
+            return false
+        }
+        guard tmp.hasSuffix(".partial"), !jobs.contains(where: { $0 !== job && $0.tmpPath == tmp }) else {
+            return false
+        }
+        let out = URL(fileURLWithPath: String(tmp.dropLast(".partial".count)))
+        guard fm.fileExists(atPath: out.path) else { return false }
+        do {
+            try fm.trashItem(at: out, resultingItemURL: nil)
+            appendLog("\(job.name): stopped after writing \(out.lastPathComponent); moved it to the Trash")
+            return true
+        } catch {
+            appendLog(
+                "\(job.name): could not move \(out.lastPathComponent) to the Trash: \(error.localizedDescription)")
+            return false
+        }
     }
 
     private func handle(_ event: EngineEvent, job: FileJob) {
