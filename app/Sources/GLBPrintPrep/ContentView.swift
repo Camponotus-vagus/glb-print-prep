@@ -49,6 +49,7 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(InspectorResizesContent())
         .navigationTitle("GLB Print Prep")
         // Global status bar: functional layer floating above the list.
         // safeAreaBar registers the bar for the scroll edge effect (legibility over scrolling content)
@@ -63,8 +64,8 @@ struct ContentView: View {
         } isTargeted: {
             dropTargeted = $0
         }
-        // The inspector is animated by the system split view. No withAnimation around the toggle:
-        // an extra SwiftUI animation transaction made every card re-layout animate too (see LogPanel).
+        // The inspector is animated by the system split view (see InspectorResizesContent). No withAnimation
+        // around the toggle: an extra SwiftUI animation transaction made every card re-layout animate too.
         .inspector(isPresented: $showLog) {
             LogPanel().inspectorColumnWidth(min: 260, ideal: 320, max: 480)
         }
@@ -199,6 +200,36 @@ struct DropStrip: View {
 }
 
 // MARK: - Log (system inspector)
+
+/// Makes the system inspector shrink the main column while it opens, instead of growing the window.
+///
+/// By default AppKit's split view controller animates an inspector by holding the main column at its
+/// width and growing the split view, expecting the window to grow with it. A SwiftUI `Window` keeps its
+/// size, so the oversized split view was centered in it: the file list slid left, clipped at the left
+/// edge, and was re-laid out at the new width only on the last frame. With `.useConstraints` the
+/// inspector takes its width from the main column on every frame of the animation, like a divider drag.
+private struct InspectorResizesContent: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configure()
+        }
+
+        func configure() {
+            var view = superview
+            while let current = view, !(current is NSSplitView) { view = current.superview }
+            guard let controller = (view as? NSSplitView)?.delegate as? NSSplitViewController else { return }
+            for item in controller.splitViewItems where item.behavior == .inspector {
+                item.collapseBehavior = .useConstraints
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    // SwiftUI may rebuild the split view items; re-applying is a cheap property write.
+    func updateNSView(_ nsView: Anchor, context: Context) { nsView.configure() }
+}
 
 /// Cheap to open and to update: a LazyVStack builds only the visible rows (the previous List
 /// re-diffed `Array(enumerated())` of up to 2000 strings on every append), ids are plain indices,
