@@ -12,14 +12,7 @@ import path from 'node:path';
 import { prune } from '@gltf-transform/functions';
 import validator from 'gltf-validator';
 import { fail, formatInt, makeTracker } from './events.mjs';
-import {
-  baseName,
-  compressionExtensions,
-  readGlbRaw,
-  structuralCheck,
-  uniqueOutputPath,
-  writeVerified,
-} from './glb.mjs';
+import { baseName, compressionExtensions, readGlbRaw, structuralCheck, writeVerified } from './glb.mjs';
 import { hausdorff } from './metrics.mjs';
 import { makePreview } from './preview.mjs';
 import { countTriangles, detectBase, primTopology, primWorldScale, reduceDocument } from './simplify.mjs';
@@ -242,8 +235,9 @@ export async function optimizeFile(input, { io, reporter, previewDir }, { baseMM
   );
 
   await T.step('disk');
-  const out = uniqueOutputPath(path.dirname(input), `${baseName(input)}_print-${baseMM}mm`);
-  writeVerified(out, final.bytes, (tmp) => reporter.emit({ t: 'tmp', file: input, path: tmp }));
+  const out = writeVerified(path.dirname(input), `${baseName(input)}_print-${baseMM}mm`, final.bytes, (tmp) =>
+    reporter.emit({ t: 'tmp', file: input, path: tmp }),
+  );
   pass('disk', 'Written to disk and read back: identical SHA-256 checksum');
 
   let preview = null;
@@ -367,8 +361,10 @@ export async function reduceFile(input, { io, reporter, previewDir }, { target }
   );
 
   await T.step('disk');
-  const out = uniqueOutputPath(path.dirname(input), `${baseName(input)}_reduced-${Math.round(target / 1000)}k`);
-  writeVerified(out, outBytes, (tmp) => reporter.emit({ t: 'tmp', file: input, path: tmp }));
+  const reduced = `${baseName(input)}_reduced-${Math.round(target / 1000)}k`;
+  const out = writeVerified(path.dirname(input), reduced, outBytes, (tmp) =>
+    reporter.emit({ t: 'tmp', file: input, path: tmp }),
+  );
   pass('disk', 'Written to disk and read back: identical SHA-256 checksum');
 
   let preview = null;

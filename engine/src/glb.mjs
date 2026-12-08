@@ -97,12 +97,31 @@ export function structuralCheck(bytes) {
 
 export const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
-/** `dir/base.glb`, or `dir/base_2.glb`, `_3`… if taken. Never overwrites anything. */
-export function uniqueOutputPath(dir, base) {
-  let out = path.join(dir, `${base}.glb`);
-  let n = 2;
-  while (fs.existsSync(out) || fs.existsSync(`${out}.partial`)) out = path.join(dir, `${base}_${n++}.glb`);
-  return out;
+/**
+ * Reserves `dir/base.glb` (or `_2`, `_3`… if taken) by creating `<name>.glb.partial` with an exclusive
+ * open, so parallel engines can never pick the same name. Skips names where either the `.glb` or its
+ * `.partial` exists. Returns the output path, the temporary path and the open file descriptor.
+ */
+export function reserveOutput(dir, base) {
+  for (let n = 1; ; n++) {
+    const out = path.join(dir, n === 1 ? `${base}.glb` : `${base}_${n}.glb`);
+    if (fs.existsSync(out)) continue;
+    const tmp = `${out}.partial`;
+    let fd;
+    try {
+      fd = fs.openSync(tmp, 'wx');
+    } catch (e) {
+      if (e.code === 'EEXIST') continue;
+      throw e;
+    }
+    // another engine may have finished `out` between the check above and the open
+    if (fs.existsSync(out)) {
+      fs.closeSync(fd);
+      fs.rmSync(tmp, { force: true });
+      continue;
+    }
+    return { out, tmp, fd };
+  }
 }
 
 /** Input file name without extension and without suffixes added by previous runs. */
@@ -113,17 +132,55 @@ export function baseName(input) {
     .replace(/_(reduced-\d+k|print-[\d.]+mm)(_\d+)?$/i, '');
 }
 
-/**
- * Atomic write with read-back verification: writes `out.partial`, re-reads it, compares the
- * SHA-256 and only then renames it. `onTemp` receives the temporary path (for cleanup on cancel).
- */
-export function writeVerified(out, bytes, onTemp) {
-  const tmp = `${out}.partial`;
-  onTemp?.(tmp);
-  fs.writeFileSync(tmp, bytes);
-  if (sha256(new Uint8Array(fs.readFileSync(tmp))) !== sha256(bytes)) {
-    fs.rmSync(tmp, { force: true });
-    fail('the file written to disk does not match');
+// Filesystems without hard links (FAT/exFAT, some network shares): fall back to a checked rename.
+const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+function syncDirectory(dir) {
+  try {
+    const fd = fs.openSync(dir, 'r');
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // not supported everywhere (e.g. Windows); the file itself is already synced
   }
-  fs.renameSync(tmp, out);
+}
+
+/**
+ * Atomic write with read-back verification. Reserves `dir/base.glb` (see `reserveOutput`), writes
+ * `<out>.partial`, fsyncs it, re-reads it, compares the SHA-256 and only then moves it into place,
+ * never overwriting an existing file. `onTemp` receives the temporary path right after the reservation
+ * (for cleanup on cancel). Returns the output path. On macOS fsync does not flush the drive's own cache
+ * (Node does not expose F_FULLFSYNC), so this guards against crashes, not against every power loss.
+ */
+export function writeVerified(dir, base, bytes, onTemp) {
+  const { out, tmp, fd } = reserveOutput(dir, base);
+  onTemp?.(tmp);
+  const taken = () => fail(`${path.basename(out)} appeared while writing; it was not overwritten`);
+  try {
+    try {
+      let offset = 0;
+      while (offset < bytes.byteLength) offset += fs.writeSync(fd, bytes, offset, bytes.byteLength - offset);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (sha256(new Uint8Array(fs.readFileSync(tmp))) !== sha256(bytes)) {
+      fail('the file written to disk does not match');
+    }
+    try {
+      fs.linkSync(tmp, out);
+    } catch (e) {
+      if (e.code === 'EEXIST') taken();
+      if (!NO_HARD_LINKS.has(e.code)) throw e;
+      if (fs.existsSync(out)) taken();
+      fs.renameSync(tmp, out);
+    }
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  syncDirectory(dir);
+  return out;
 }

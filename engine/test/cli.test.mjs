@@ -6,7 +6,10 @@ import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { NodeIO } from '@gltf-transform/core';
 import { parseCli } from '../src/cli.mjs';
-import { miniature, tempDir, writeMeshopt, writePlain } from './fixtures.mjs';
+import { compareDocuments } from '../src/compare.mjs';
+import { readGlbRaw } from '../src/glb.mjs';
+import { createIO } from '../src/io.mjs';
+import { miniature, sphere, tempDir, toDocument, writeMeshopt, writePlain } from './fixtures.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/glb-print-prep.mjs', import.meta.url));
 
@@ -111,6 +114,46 @@ test('repair keeps skinned models valid: JOINTS_0 stays integer', async () => {
   const doc = await new NodeIO().read(res.out);
   const joints = doc.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('JOINTS_0');
   assert.ok(!(joints.getArray() instanceof Float32Array), 'JOINTS_0 must not be float');
+});
+
+test('repair keeps morph targets and animations of a compressed model', async () => {
+  const options = { morph: true, animated: true, skinned: true };
+  const file = await writeMeshopt(path.join(dir, 'anim_meshopt.glb'), miniature(), options);
+  const { json } = readGlbRaw(new Uint8Array(fs.readFileSync(file)));
+  const morphAccessor = json.accessors[json.meshes[0].primitives[0].targets[0].POSITION];
+  assert.notEqual(morphAccessor.componentType, 5126, 'the fixture must quantize the morph target');
+  assert.equal(json.animations[0].channels.length, 2);
+  const r = run(['--json', file]);
+  assert.equal(r.code, 0, r.stderr);
+  const [res] = resultOf(r.events);
+  assert.equal(res.status, 'OK', res.detail);
+  const doc = await new NodeIO().read(res.out);
+  const prim = doc.getRoot().listMeshes()[0].listPrimitives()[0];
+  assert.equal(prim.listTargets().length, 1);
+  assert.equal(doc.getRoot().listAnimations()[0].listChannels().length, 2);
+});
+
+test('compare detects changed material parameters, morph targets and animations', async () => {
+  const io = await createIO();
+  const mesh = sphere({ rings: 8, segments: 16 });
+  const options = { morph: true, animated: true };
+  const fresh = async () => io.readBinary(await io.writeBinary(toDocument(mesh, options)));
+  const orig = await fresh();
+  await compareDocuments(orig, await fresh());
+
+  const material = await fresh();
+  material.getRoot().listMaterials()[0].setRoughnessFactor(0.3);
+  await assert.rejects(compareDocuments(orig, material), /roughnessFactor/);
+
+  const morph = await fresh();
+  const delta = morph.getRoot().listMeshes()[0].listPrimitives()[0].listTargets()[0].getAttribute('POSITION');
+  delta.setElement(3, [0, 0.5, 0]);
+  await assert.rejects(compareDocuments(orig, morph), /morph target 0 POSITION/);
+
+  const animation = await fresh();
+  const output = animation.getRoot().listAnimations()[0].listSamplers()[1].getOutput();
+  output.setElement(1, [0.5]);
+  await assert.rejects(compareDocuments(orig, animation), /sampler 1 output/);
 });
 
 test('optimize handles RGBA vertex colours (COLOR_0 VEC4)', async () => {
