@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-08
+
+### Fixed
+- When the engine crashes (for example when it runs out of memory), the file card now shows an error with
+  the signal number instead of "Cancelled".
+- Stopping a job after its output was already written (during the preview step) no longer leaves that file
+  next to the source while the card says "no file written": the file is moved to the Trash and the card
+  says so.
+
 ## [1.0.1] - 2026-12-08
 
 ### Fixed
@@ -39,6 +48,7 @@ First public release.
 - Tests (engine: `node:test`; app core: Swift Testing), Biome, SwiftLint, swift-format and CI on
   macOS, Linux and Windows.
 
-[Unreleased]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Camponotus-vagus/glb-print-prep/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Camponotus-vagus/glb-print-prep/releases/tag/v1.0.0
