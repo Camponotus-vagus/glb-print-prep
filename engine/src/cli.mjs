@@ -141,7 +141,7 @@ export async function main(argv = process.argv.slice(2)) {
       else r = await repairFile(input, ctx);
     } catch (e) {
       anyFail = true;
-      const detail = e instanceof EngineError ? e.message : `unexpected error: ${e.message}`;
+      const detail = e instanceof EngineError ? e.message : `unexpected error: ${e?.message ?? String(e)}`;
       r = { status: 'FAIL', detail };
       reporter.say(`  ✗ ${detail}`);
     }

@@ -46,6 +46,8 @@ final class FileJob: Identifiable {
     var trashError: String?
     /// The file produced by this repair was replaced by its optimized version (and moved to the Trash).
     var outSuperseded = false
+    /// For an optimization: its source is the user's original file (the repair was a SKIP), not a repaired copy.
+    var sourceIsOriginal = false
     var lastEventAt = Date()
     // process telemetry (heartbeat)
     var pid: pid_t?
@@ -276,6 +278,7 @@ final class Store {
         guard !hasReduction(of: job, baseMM: baseMM) else { return }
         let reduction = FileJob(url: source, kind: .optimize(baseMM: baseMM, toleranceMM: toleranceMM))
         reduction.triangles = job.triangles
+        reduction.sourceIsOriginal = job.state == .skipped
         if let i = jobs.firstIndex(where: { $0.id == job.id }) {
             jobs.insert(reduction, at: i + 1)
         } else {
@@ -555,6 +558,11 @@ final class Store {
     private func trashSource(of job: FileJob, outURL: URL, within: Bool) {
         guard within else {
             appendLog("Non-optimized file kept: the tolerance was not met")
+            return
+        }
+        // "Move originals to the Trash" off means originals are always kept, also by "Keep only optimized".
+        guard !job.sourceIsOriginal || trashOriginals else {
+            appendLog("Original kept (moving originals to the Trash is off): \(job.name)")
             return
         }
         guard job.url != outURL, FileManager.default.fileExists(atPath: job.url.path) else { return }

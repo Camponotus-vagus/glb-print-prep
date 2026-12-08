@@ -91,7 +91,8 @@ export async function repairFile(input, { io, reporter, previewDir }) {
   const doc = await io.readBinary(inBytes);
 
   await T.step('convert');
-  await doc.transform(dequantize({ pattern: /.*/ }), unpartition());
+  // default pattern: JOINTS_n stay integer (the core spec requires it; float joints fail validation)
+  await doc.transform(dequantize(), unpartition());
   for (const E of [EXTMeshoptCompression, KHRMeshQuantization, KHRDracoMeshCompression]) {
     for (const ext of doc.getRoot().listExtensionsUsed()) if (ext instanceof E) ext.dispose();
   }

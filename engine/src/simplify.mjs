@@ -10,10 +10,11 @@ import { MeshoptSimplifier as S } from 'meshoptimizer';
 import { topology } from './metrics.mjs';
 
 // Attribute weights in the error metric (meshoptimizer README: normals ~0.5–1, UVs ~1+).
+// Component counts come from each accessor (COLOR_0 may be VEC3 or VEC4).
 const ATTR = [
-  ['NORMAL', 3, 0.5],
-  ['TEXCOORD_0', 2, 1.0],
-  ['COLOR_0', 3, 1.0],
+  ['NORMAL', 0.5],
+  ['TEXCOORD_0', 1.0],
+  ['COLOR_0', 1.0],
 ];
 const MAX_REL_ERROR = 1e-2; // never beyond 1% of the model extent: better to stop before the target
 
@@ -187,7 +188,7 @@ export async function reduceDocument(doc, target, { onProgress } = {}) {
     const nt = idx0.length / 3;
 
     // attributes used by the metric (and updated by the simplifier)
-    const used = ATTR.filter(([s]) => p.getAttribute(s));
+    const used = ATTR.filter(([s]) => p.getAttribute(s)).map(([s, w]) => [s, p.getAttribute(s).getElementSize(), w]);
     const stride = used.reduce((s, [, c]) => s + c, 0);
     const attrs = new Float32Array(Math.max(1, nv * stride));
     const weights = [];
@@ -282,6 +283,8 @@ export async function reduceDocument(doc, target, { onProgress } = {}) {
           a[i * 3 + 1] /= l;
           a[i * 3 + 2] /= l;
         }
+      // optimal vertex placement can overshoot colours slightly (e.g. -2e-5); glTF requires 0..1
+      if (s === 'COLOR_0') for (let i = 0; i < a.length; i++) a[i] = Math.min(1, Math.max(0, a[i]));
       const acc = p.getAttribute(s);
       p.setAttribute(s, acc.clone().setArray(compact(a, c)).setNormalized(false));
       off += c;
