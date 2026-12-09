@@ -49,7 +49,7 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(InspectorResizesContent())
+        .background(InspectorResizesContent(isPresented: showLog))
         .navigationTitle("GLB Print Prep")
         // Global status bar: functional layer floating above the list.
         // safeAreaBar registers the bar for the scroll edge effect (legibility over scrolling content)
@@ -208,7 +208,15 @@ struct DropStrip: View {
 /// size, so the oversized split view was centered in it: the file list slid left, clipped at the left
 /// edge, and was re-laid out at the new width only on the last frame. With `.useConstraints` the
 /// inspector takes its width from the main column on every frame of the animation, like a divider drag.
+/// `.preferResizingSiblingsWithFixedSplitView` reads like the documented match, but AppKit still grows the
+/// window with it. Checked by hand with `.useConstraints`: window at its 860 pt minimum with the inspector
+/// at 320 and 480 pt, window against the right screen edge, tiled to half the screen, and full screen.
+/// The window keeps its frame in every case and nothing is clipped (the 860 pt minimum width of
+/// ContentView leaves room for the main column next to the widest inspector).
 private struct InspectorResizesContent: NSViewRepresentable {
+    /// Passed in so SwiftUI calls `updateNSView` on every toggle, before the split view animates.
+    let isPresented: Bool
+
     final class Anchor: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
